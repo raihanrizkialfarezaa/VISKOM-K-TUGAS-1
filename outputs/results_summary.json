@@ -1,0 +1,56 @@
+{
+  "metode": "One-Stage: SSDlite320 - MobileNetV3-Large (torchvision, init COCO)",
+  "class": [
+    "car",
+    "pedestrian",
+    "traffic sign",
+    "traffic light",
+    "truck",
+    "bus"
+  ],
+  "data": {
+    "train": 1154,
+    "val": 500,
+    "test": 1000,
+    "input_dibaca": "640x360",
+    "input_model": "320x320",
+    "min_box_px_asli": 6
+  },
+  "training": {
+    "epochs": 25,
+    "batch": 4,
+    "lr": 0.02,
+    "weight_decay": 4e-05,
+    "val_map50_terbaik": 0.09039031714200974
+  },
+  "hasil_uji": {
+    "mAP@0.5": 0.09737137705087662,
+    "score_thr_PR": 0.3,
+    "precision_micro": 0.30906829921561124,
+    "recall_micro": 0.17671187923867862,
+    "f1_micro": 0.2248590716124991,
+    "AP50_per_class": {
+      "car": 0.2357088029384613,
+      "pedestrian": 0.04491981491446495,
+      "traffic sign": 0.024629179388284683,
+      "traffic light": 0.013921786099672318,
+      "truck": 0.11194930970668793,
+      "bus": 0.15309935808181763
+    }
+  },
+  "kecepatan": {
+    "images_timed": 200,
+    "ms_per_image": 41.90204599988647,
+    "fps": 23.865183098761083
+  },
+  "parameter_juta": 2.27582,
+  "perangkat": {
+    "python": "3.12.6",
+    "torch": "2.9.1+cu128",
+    "torchvision": "0.24.1+cu128",
+    "cpu": "Intel64 Family 6 Model 165 Stepping 2, GenuineIntel",
+    "ram_gb": 17.0,
+    "gpu": "NVIDIA GeForce GTX 1650 with Max-Q Design",
+    "vram_gb": 4.3
+  }
+}
