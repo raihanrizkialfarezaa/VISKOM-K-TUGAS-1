@@ -1,0 +1,73 @@
+{
+  "metode": "Pendekatan Klasik: Selective Search + HOG (64x64, 1764-dim) + LinearSVC + Hard Negative Mining + Class-wise NMS",
+  "profil": "standard",
+  "kelas": [
+    "car",
+    "pedestrian",
+    "traffic sign",
+    "traffic light",
+    "truck",
+    "bus"
+  ],
+  "data": {
+    "train": 350,
+    "val": 80,
+    "test": 160,
+    "test_empty_images": 1,
+    "ukuran_kerja": "640x360",
+    "ukuran_selective_search": "480x270",
+    "min_box_px_asli": 16
+  },
+  "training_svm": {
+    "sampel_putaran_1": 7956,
+    "sampel_hard_negatives": 2992,
+    "sampel_putaran_2": 10948,
+    "val_map50_putaran_1": 0.016414291068897628,
+    "val_map50_putaran_2": 0.020151395410720144,
+    "model_terpilih": "Putaran 2 (+Hard Negative Mining)",
+    "threshold_margin_terkunci": 0.701
+  },
+  "hasil_uji": {
+    "mAP@0.5_macro": 0.014987031893692201,
+    "mAP@0.5_weighted": 0.02709322016214212,
+    "precision_micro": 0.051894844656879484,
+    "recall_micro": 0.08102345415778252,
+    "f1_micro": 0.06326742976066597,
+    "TP": 152,
+    "FP": 2777,
+    "FN": 1724,
+    "AP50_per_class": {
+      "car": 0.02835804941372838,
+      "pedestrian": 0.000910683175995847,
+      "traffic sign": 0.053335871631946336,
+      "traffic light": 0.005001700345101084,
+      "truck": 0.002123270308555608,
+      "bus": 0.0001926164868259494
+    }
+  },
+  "benchmark": {
+    "n_images": 20,
+    "avg_proposals_per_img": 650.0,
+    "ms_selective_search_cpu": 1193.751504982356,
+    "ms_crop_resize_cpu": 33.01750997779891,
+    "ms_hog_active": 213.2354400237091,
+    "ms_hog_cpu_equiv": 584.3325799680315,
+    "ms_svm_cpu": 5.644269986078143,
+    "ms_nms_cpu": 51.07890497893095,
+    "ms_total_active": 1496.727629948873,
+    "fps_active": 0.6681242331540035,
+    "ms_total_cpu_only": 1867.8247698931955,
+    "fps_cpu_only": 0.5353821279804428,
+    "hog_speedup_gpu_vs_cpu": 2.740316430997873
+  },
+  "perangkat": {
+    "python": "3.12.6",
+    "os": "Windows-11-10.0.26300-SP0",
+    "cpu": "Intel64 Family 6 Model 165 Stepping 2, GenuineIntel",
+    "cv2": "5.1.0",
+    "hog_backend": "GPU (CUDA Vectorized HOG)",
+    "gpu_name": "NVIDIA GeForce GTX 1650 with Max-Q Design",
+    "vram_gb": 4.0,
+    "gpu_oom_fallbacks": 0
+  }
+}
