@@ -1,113 +1,246 @@
 # Cheatsheet Presentasi & Pertahanan Sidang: Deteksi Objek Klasik BDD100K (Kelompok 5)
-> **Urut persis mengikuti layar:** `VISKOM_K5_SelectiveSearch_HOG_SVM_BDD100K.ipynb` (Pembuka + Bagian `1` sampai `12`).
+> Urut mengikuti layar `VISKOM_K5_SelectiveSearch_HOG_SVM_BDD100K.ipynb`. Urutan baca: **Gambaran Besar → Peta 4 Tahap → Kamus → Bagian 1–12 → Q&A Penguji → Ringkasan**.
 
-### Cara Pakai Cepat Saat Share Screen (4 Penanda Visual)
-- **`🎙️ UCAPKAN`** $\rightarrow$ **Kalimat utama untuk dibaca penuh** menjelaskan tahap tersebut secara mengalir.
-- **`📊 SAMPEL OUTPUT (BACA -> ARTI -> DAMPAK)`** $\rightarrow$ **1 sampel kunci per output** (tidak perlu baca semua baris!) beserta arti dan pengaruhnya ke alur program.
-- **`💡 KONSEP`** $\rightarrow$ **Penjelas singkat istilah/algoritma** (baca bila audiens/dosen butuh definisi).
-- **`🛡️ ANTI-SKAKMAT`** $\rightarrow$ **Disclaimer & jawaban tajam** untuk mengantisipasi pertanyaan dosen killer.
-
----
-
-> **🎙️ UCAPKAN (Pembuka 20 Detik ke Audiens):**
-> *"Di proyek ini kami membangun detektor **6 kelas objek jalan raya** (`car`, `pedestrian`, `traffic sign`, `traffic light`, `truck`, `bus`) pada foto kamera dashcam **BDD100K**—**tanpa Deep Learning** (tanpa CNN atau YOLO). Sistem bekerja dalam **4 tahap klasik berurutan** yang setiap langkahnya bisa diaudit: **(1) Selective Search** mengusulkan maks. **650 kotak kandidat (proposal)** per foto, **(2) HOG** mengubah tiap kotak menjadi **1.764 angka pola garis tepi**, **(3) Linear SVM** mengklasifikasikan isinya (6 objek vs `background`), lalu **(4) Class-wise NMS & Threshold `T*`** membuang kotak duplikat dan deteksi yang skornya masih lemah."*
+### Cara Pakai (4 Penanda)
+- **`🎙️ UCAPKAN`** — kalimat yang dibacakan saat layar menampilkan bagian tersebut.
+- **`🧠 TEORI & KODE`** — konsepnya apa dan kenapa dibutuhkan, lalu elemen kode mana yang menjalankannya.
+- **`📊 OUTPUT`** — **Baca** (angka di layar) → **Makna** (artinya apa) → **Dampak** (pengaruhnya ke tahap berikutnya).
+- **`🛡️ ANTI-SKAKMAT`** — jawaban 1–2 kalimat untuk pertanyaan penguji.
 
 ---
 
-## Peta Data & Kamus 7 Istilah Kunci
+## 0. Gambaran Besar dalam 1 Menit
 
-- **📊 Bentuk Data Mentah:** Pasangan **citra `.jpg`** (`1280×720` px) dan **anotasi `.json`** (nama file, metadata `timeofday` & `weather`, koordinat kotak `box2d`, serta kategori objek).
-- **📊 Pembagian 590 Gambar (Tanpa Irisan):** **350 `Train`** (melatih model) | **80 `Validation`** (memilih model & mengunci threshold terbaik) | **160 `Test`** (ujian akhir yang disegel sampai evaluasi final).
+> **🎙️ UCAPKAN (Pembuka 20 detik):** *"Kami membangun detektor **6 `object class`** jalan raya (`car`, `pedestrian`, `traffic sign`, `traffic light`, `truck`, `bus`) pada citra dashcam **BDD100K** tanpa Deep Learning. Deteksi objek menjawab dua pertanyaan: **di mana** objeknya (lokasi `bounding box`) dan **objek apa** (`class`). Pipeline kami menjawabnya dalam 4 tahap: **Selective Search** mengusulkan lokasi, **HOG** mengubah isi tiap lokasi menjadi angka, **Linear SVM** menentukan `class`-nya, dan **NMS + threshold `T*`** membersihkan hasil akhir."*
 
-| Istilah | Penjelasan Singkat (Bahasa Mudah) | Patokan di Proyek Ini |
+### Kenapa Harus 4 Tahap? (Logika Masalah → Solusi)
+| # | Masalah | Solusi | Tahap |
+|---|---|---|---|
+| 1 | Objek bisa berada di posisi dan ukuran mana pun. Memeriksa semua kemungkinan kotak (*sliding window*) berarti ratusan ribu kotak per citra | Periksa hanya ±650 lokasi yang berpotensi berisi objek | **Selective Search** (Bag. 6) |
+| 2 | Komputer hanya melihat nilai piksel, dan nilai piksel berubah drastis karena warna cat dan pencahayaan | Ubah isi tiap lokasi menjadi deskripsi **bentuk tepi** sepanjang 1.764 angka yang lebih stabil | **HOG** (Bag. 7) |
+| 3 | Deretan angka itu harus diputuskan: `car`? `bus`? atau bukan objek (`background`)? | Model belajar garis pemisah antar-`class` dari contoh berlabel | **Linear SVM + Hard Negative Mining** (Bag. 8) |
+| 4 | Banyak proposal menumpuk pada objek yang sama (1 mobil terdeteksi berkali-kali), dan skor SVM bukan probabilitas | Hapus duplikat dalam `class` yang sama; tentukan skor minimum dari data Validation | **Class-wise NMS + `T*`** (Bag. 9) |
+| 5 | Butuh bukti objektif seberapa akurat dan cepat sistemnya | Uji pada data yang tidak pernah dipakai untuk melatih atau menyetel | **Evaluasi Test, analisis, benchmark** (Bag. 10–12) |
+
+### Perjalanan 1 Citra di Dalam Kode (Bentuk Data per Tahap)
+```text
+Citra .jpg 1280×720 ──resize 0,5×──► 640×360 (resolusi kerja)
+   │  Selective Search (dijalankan pada 480×270, koordinat dikali 4/3)
+   ▼
+≤650 region proposal       → array (650, 4), tiap baris [x1, y1, x2, y2]
+   │  crop + padding 8% + resize
+   ▼
+650 patch 64×64 piksel RGB
+   │  HOG
+   ▼
+matriks fitur (650, 1764)  → 1 baris = feature vector 1 proposal
+   │  LinearSVC.decision_function
+   ▼
+skor (650, 7) → skor_c = margin_c − margin_background → argmax → 1 class + 1 skor per proposal
+   │  Class-wise NMS (IoU ≥ 0,45 dalam class sama, maks. 100 deteksi/citra)
+   ▼
+deteksi bersih → tampilkan hanya skor ≥ T* (+0,701) → bounding box + class + skor final
+```
+
+---
+
+## Peta Teori ↔ Kode: 4 Tahap Inti
+
+### Tahap 1 — Selective Search (Uijlings dkk., 2013): *"Di mana kemungkinan ada objek?"*
+- **Ide dasar:** objek umumnya berupa wilayah yang warna/teksturnya relatif seragam dan berbeda dari sekitarnya.
+- **Cara kerja:** (1) citra dipecah menjadi ratusan wilayah kecil berisi piksel yang mirip (*superpixel*, memakai segmentasi graf Felzenszwalb); (2) dua wilayah bertetangga yang paling mirip digabung. Kemiripan diukur dari **warna**, **tekstur**, **ukuran** (wilayah kecil digabung lebih dulu agar tidak langsung ditelan wilayah besar), dan **fill** (gabungan yang membentuk bentuk padat tanpa celah diprioritaskan); (3) penggabungan diulang sampai tersisa 1 wilayah. Setiap wilayah yang pernah terbentuk dicatat `bounding box`-nya sebagai **`region proposal`**.
+- **Contoh angka (notebook):** proposal OpenCV `(x, y, w, h) = (120, 90, 90, 60)` di 480×270 → `[x1, y1, x2, y2] = [120, 90, 210, 150]` → dikali 4/3 → `[160, 120, 280, 200]` di 640×360.
+- **Di kode:** fungsi `_extract_ss_single()` (maks. `650` proposal, buang sisi `< 12 px`).
+
+### Tahap 2 — HOG / *Histogram of Oriented Gradients* (Dalal & Triggs, 2005): *"Seperti apa bentuk isi lokasi ini?"*
+- **Ide dasar:** objek lebih andal dikenali dari **garis tepinya** daripada warnanya. Tepi = tempat nilai terang-gelap berubah tajam antar piksel bertetangga. Mobil merah dan mobil putih punya warna berbeda, tetapi garis tepinya mirip.
+- **Cara kerja pada 1 patch 64×64:**
+  1. **`sqrt(piksel/255)` (*gamma compression*):** nilai piksel diakarkan sehingga selisih antara area sangat terang dan sangat gelap mengecil; efeknya, perbedaan pencahayaan tidak terlalu membesar-besarkan gradien.
+  2. **Gradien tiap piksel:** `Gx` = piksel kanan − kiri, `Gy` = piksel bawah − atas. Contoh notebook: `Gx = 0,40`, `Gy = 0,30` → **`magnitude` `M = √(0,40² + 0,30²) = 0,50`** (seberapa tajam tepinya) dan **`orientation` `θ = 36,87°`** (ke arah mana tepinya).
+  3. **`cell`:** patch dibagi `8×8 = 64` `cell` (tiap `cell` 8×8 piksel). Tiap `cell` meringkas arah tepinya dalam **histogram 9 bin** (rentang 0°–180°, lebar 20°/bin). Contoh: `θ = 36,87°` masuk bin `20°–40°` dengan bobot `M = 0,50`.
+  4. **`block` + `L2-Hys`:** tiap `2×2` `cell` bertetangga = 1 `block` (`4 × 9 = 36` angka). Vektor 36 angka itu dibagi panjangnya (normalisasi L2), nilai di atas `0,2` dipangkas menjadi `0,2`, lalu dinormalisasi lagi. Tujuannya: area kontras rendah dan tinggi menjadi setara, dan satu tepi yang ekstrem tidak mendominasi.
+  5. **Total:** `block` bergeser 1 `cell` → `7 × 7 = 49` `block` × `36` = **`1.764` angka = `feature vector`**.
+- **Di kode:** fungsi `crop_patches_from_bgr()` → `extract_hog_cpu()` (NumPy) atau `_hog_gpu_chunk()` (PyTorch CUDA).
+
+### Tahap 3 — Linear SVM + Hard Negative Mining: *"Ini objek apa?"*
+- **Ide dasar:** setiap `feature vector` (1.764 angka) dianggap **1 titik di ruang 1.764 dimensi**. Patch `car` cenderung berkumpul di satu area, patch `background` di area lain. **Linear SVM** mencari **`hyperplane`** (bidang datar pemisah, persamaan `w·x + b = 0`) dengan **`margin`** (jarak bidang ke sampel terdekat) **selebar mungkin**; `margin` lebar membuat model lebih tahan terhadap data baru.
+- **Banyak `class` → *One-vs-Rest*:** dibuat 7 pemisah biner (`car` vs selain `car`, …, `background` vs selain `background`). Tiap pemisah menghasilkan **`margin_c(x) = w_c·x + b_c`**: makin positif = makin yakin `x` termasuk `class c`.
+- **Skor deteksi:** `skor = margin_class − margin_background`; `class` terpilih = yang selisihnya terbesar (`argmax`). Contoh notebook (tiang lampu, sebenarnya `background`): `margin_traffic sign = +0,62`, `margin_background = −0,10` → `skor = +0,72` → **salah deteksi berskor tinggi**.
+- **Hard Negative Mining (HNM):** Putaran 1 dilatih dengan `background` acak → model Putaran 1 menilai proposal `background` di data Train → `background` yang keliru berskor tinggi (**`hard negative`**, seperti tiang lampu tadi) ditambahkan sebagai label `0` → Putaran 2 dilatih ulang dengan kesalahan tersebut.
+- **Di kode:** `assign_proposal_labels()`, `build_round1_dataset()`, `fit_linear_svm()` (model `LinearSVC`), `mine_hard_negatives()`, `score_image_proposals()`.
+
+### Tahap 4 — Class-wise NMS + Threshold `T*` + Evaluasi: *"Mana deteksi finalnya, dan seberapa benar?"*
+- **NMS (*Non-Maximum Suppression*):** urutkan deteksi satu `class` dari skor tertinggi → simpan yang teratas → hapus deteksi `class` sama yang `IoU`-nya `≥ 0,45` dengan yang disimpan → ulangi. Contoh notebook: `K1 car +1,40` vs `K2 car +0,95`, `IoU = 0,74` → `K2` dihapus; `K4 pedestrian` di dekatnya tetap ada karena beda `class`.
+- **Threshold `T*`:** skor SVM bukan probabilitas, jadi tidak ada batas alami seperti `0,5`. Batas dicari di Validation: dicoba 35 nilai, dipilih yang menghasilkan **F1 tertinggi** → **`T* = +0,701`**.
+- **Evaluasi:** deteksi dihitung **benar (`TP`)** jika `class`-nya sama dan `IoU ≥ 0,50` dengan GT yang belum dipasangkan. Satu GT hanya boleh dipasangkan dengan satu deteksi (deteksi berskor tertinggi didahulukan).
+- **Di kode:** `nms_per_class()`, `precision_recall_f1()`, `compute_map50()`, `compute_ap_from_pr()`.
+
+---
+
+## Kamus Istilah (Definisi + Contoh dari Proyek)
+
+> **⚠️ 3 nilai `IoU` yang berbeda fungsi (jangan tertukar):** **Pelabelan latih** `≥ 0,50` = positif, `≤ 0,30` = `background`, di antaranya dibuang | **NMS** `≥ 0,45` = duplikat dalam `class` sama | **Evaluasi** `≥ 0,50` = `TP`.
+
+| Istilah | Artinya | Contoh di Proyek |
 |---|---|---|
-| **Ground Truth (GT)** | Kotak kunci jawaban asli buatan manusia dari file `.json` | **1.876 objek GT** di 160 gambar `Test` |
-| **Region Proposal** | Kotak tebakan lokasi awal—baru menduga *"ada objek"*, belum tahu kelasnya | Maks. **650 kotak/gambar** dari Selective Search |
-| **IoU** | Rasio tumpang-tindih kotak prediksi vs GT (`0` = pisah, `1` = identik) | **`IoU >= 0,50`** dianggap tepat mengenai objek |
-| **HOG** | Ringkasan **arah & ketajaman garis tepi** (bentuk) tanpa bergantung warna cat | 1 potongan `64×64` px $\rightarrow$ **1.764 angka** |
-| **Margin Score (SVM)** | Seberapa jauh skor kelas objek tertinggi mengungguli skor `background` | **Bukan probabilitas (`0..1`)!** Bisa negatif atau `> 1` |
-| **NMS & Threshold `T*`** | **NMS:** hapus kotak duplikat pada kelas sama. **`T*`:** batas minimal skor tampil | `NMS_IOU = 0,45`; hanya skor **`>= +0,701`** ditampilkan |
-| **`mAP@0.5` vs `P/R/F1`** | **`mAP@0.5`:** nilai ranking *seluruh* skor tanpa `T*`. **`P/R/F1`:** performa nyata di `T*` | `Test`: `mAP = 0,0150` \| `P=0,052, R=0,081, F1=0,063` |
+| **`class`** | Kategori objek yang dideteksi; ditambah `class 0` = `background` (bukan objek). **Berbeda** dengan `Python class` seperti `CFG` (wadah konfigurasi di kode) | 6 `object class` + `background` |
+| **Ground Truth (GT)** | `bounding box` + `class` hasil anotasi manusia; acuan benar/salah | 1.876 GT pada 160 citra Test |
+| **`bounding box`** | Persegi `[x1, y1, x2, y2]` = titik kiri-atas dan kanan-bawah | `[100, 100, 200, 200]` |
+| **`region proposal`** | `bounding box` kandidat dari Selective Search; `class`-nya belum diketahui | ≤650 per citra |
+| **IoU** | Luas irisan ÷ luas gabungan dua `bounding box`. `0` = tidak bersentuhan, `1` = identik | Contoh notebook: `5.000 / 15.000 = 0,333` |
+| **`crop` / `patch`** | Area citra di dalam `bounding box` yang dipotong lalu diseragamkan ukurannya | 64×64 piksel |
+| **`gradient`** (`magnitude`, `orientation`) | Perubahan nilai piksel ke piksel tetangganya: seberapa tajam (`magnitude`) dan ke arah mana (`orientation`) | `M = 0,50`, `θ = 36,87°` |
+| **`cell` / `block`** | Grid 8×8 piksel tempat histogram arah dihitung / kelompok 2×2 `cell` untuk normalisasi | 64 `cell`, 49 `block` |
+| **`feature vector`** | Deretan angka yang mewakili satu patch; input untuk SVM | 1.764 angka |
+| **`hyperplane` / `margin`** | Bidang datar pemisah dua kelompok titik / jarak bidang itu ke titik terdekat | `w·x + b = 0` |
+| **Skor deteksi (`margin score`)** | `margin_class − margin_background`. **Bukan probabilitas**: bisa negatif atau lebih dari 1 | `+0,72` (tiang lampu) |
+| **`hard negative`** | `background` yang keliru diberi skor tinggi oleh model | 2.992 sampel ditambahkan |
+| ***Class imbalance*** | Jumlah contoh antar-`class` sangat timpang | `car` 2.736 vs `bus` 60 (45,6×) |
+| ***Overfitting*** | Model hafal data latih tetapi gagal pada data baru; ditekan dengan regularisasi | `C = 0,05` |
+| **`TP` / `FP` / `FN`** | Deteksi benar / deteksi salah (`class` salah, meleset `IoU < 0,5`, atau duplikat) / GT yang tidak terdeteksi | 152 / 2.777 / 1.724 |
+| **Precision / Recall / F1** | Dari semua deteksi, berapa % benar / dari semua GT, berapa % ditemukan / rata-rata harmonik keduanya | 0,052 / 0,081 / 0,063 |
+| **AP / mAP@0.5** | Luas di bawah kurva Precision–Recall satu `class`, dihitung dari **semua** skor (tanpa `T*`) / rata-rata AP 6 `class` | macro 0,0150; weighted 0,0271 |
+| ***Data leakage*** | Data uji ikut memengaruhi pelatihan atau penyetelan → skor uji terlalu optimis | Dicegah: Test disegel sampai Bag. 10 |
+| ***Domain shift*** | Kondisi data latih berbeda dari data uji | Train 56% malam vs Test 52% siang |
 
 ---
 
-## Alur Presentasi per Bagian (Sesuai Urutan Layar Notebook)
+## Alur Presentasi per Bagian (Sesuai Urutan Layar)
 
-### Pembuka · Gambaran Umum & Peran CPU vs GPU (`Cell 0` — Atas Notebook)
-- **🎙️ UCAPKAN:** *"Sebelum masuk kode, bagian atas ini merangkum 4 tahap klasik sekaligus pembagian perangkatnya: CPU menangani tahap berbasis graf dan optimasi (Selective Search, pemotongan gambar, training Linear SVM, dan NMS), sedangkan GPU CUDA dipakai khusus mempercepat hitungan matriks HOG secara paralel—dan otomatis beralih ke CPU jika tidak ada GPU."*
+### Pembuka · Gambaran Umum & Peran CPU vs GPU (`Cell 0`)
+- **🎙️ UCAPKAN:** *"Bagian pembuka merangkum 4 tahap pipeline dan pembagian perangkatnya: Selective Search, crop, pelatihan SVM, dan NMS berjalan di CPU; GPU CUDA hanya dipakai untuk mempercepat ekstraksi HOG, dan otomatis kembali ke CPU bila GPU tidak tersedia."*
 
-### 1. Persiapan dan Instalasi Dependensi (`Cell 1–2` / Sel Kode 1)
-- **🎙️ UCAPKAN:** *"Langkah pertama memastikan seluruh pustaka Python inti siap tanpa menginstal ulang paket yang sudah ada, lalu menjalankan tes singkat pada modul Selective Search untuk memastikan pustakanya aktif."*
-- **📊 SAMPEL OUTPUT:** `Verifikasi OpenCV 5.1.0 + Selective Search: OK` $\rightarrow$ **Baca & Arti:** OpenCV `5.1.0` aktif bersama ekstensi `ximgproc.segmentation`. **Dampak:** Menjamin tahap Selective Search di Bagian 6 tidak gagal saat dieksekusi.
-- **🛡️ ANTI-SKAKMAT:** *"Kenapa pakai `opencv-contrib-python-headless`, bukan `opencv-python` biasa?"* $\rightarrow$ Modul `ximgproc.segmentation` tempat Selective Search berada hanya ada di paket `contrib`, dan varian `-headless` aman berjalan tanpa dependensi GUI desktop/X11.
+### 1. Persiapan dan Instalasi Dependensi (`Cell 1–2`)
+- **🎙️ UCAPKAN:** *"Sel ini memastikan semua library tersedia—hanya yang belum terpasang yang diinstal—lalu menguji modul Selective Search."*
+- **🧠 TEORI & KODE:** Selective Search tidak ada di OpenCV standar; ia ada di modul tambahan `ximgproc` dalam paket `opencv-contrib`. Fungsi `ensure_packages()` mengecek tiap paket dengan `importlib.util.find_spec` (cek keberadaan tanpa menginstal), menginstal yang kurang lewat pip, lalu membuat objek uji `createSelectiveSearchSegmentation()`.
+- **📊 OUTPUT:** **Baca:** `Semua paket inti klasik sudah terpasang` + `Verifikasi OpenCV 5.1.0 + Selective Search: OK`. **Makna:** tidak ada instalasi ulang, dan modul `ximgproc` aktif. **Dampak:** tahap proposal di Bagian 6 dijamin bisa berjalan.
+- **🛡️ ANTI-SKAKMAT:** *"Kenapa `-headless`, dan kenapa PyTorch tidak diinstal?"* → `-headless` = OpenCV tanpa komponen jendela GUI, aman di server/Colab. PyTorch bersifat opsional: hanya dipakai mempercepat HOG bila sudah terpasang bersama GPU; tanpa PyTorch semua berjalan di CPU dengan hasil identik.
 
-### 2. Konfigurasi Terpusat (`CFG`), Portabilitas Path, dan Deteksi Perangkat (`Cell 3–4` / Sel Kode 2)
-- **💡 KONSEP (`CFG`):** Kelas *configuration* terpusat yang menyatukan seluruh parameter eksperimen agar tidak ada angka tercecer (*magic numbers*) dan *cache* otomatis berubah bila setelan diganti.
-- **🎙️ UCAPKAN:** *"Seluruh aturan eksperimen dikunci dalam satu kelas `CFG` dengan profil default `standard`—350 gambar train, 80 validation, 160 test, ukuran gambar kerja 640×360, dan `seed=42` agar hasil 100% konsisten. GPU juga langsung diuji alokasi memorinya sebelum dipakai."*
-- **📊 SAMPEL OUTPUT:** `Status HOG: GPU (CUDA Vectorized HOG) — GTX 1650 Max-Q (4.0 GB VRAM)` + baris ke-3 tabel `stage_df` $\rightarrow$ **Baca & Arti:** GPU lulus tes alokasi tensor dan hanya menangani tahap HOG, sedangkan 4 tahap lain berjalan di CPU. **Dampak:** Mengaktifkan akselerasi GPU khusus di HOG (terbukti 2,7× lebih cepat di Bagian 12) sambil tetap menjamin program aman *fallback* ke CPU jika VRAM penuh.
-- **🛡️ ANTI-SKAKMAT:** *"Kenapa bukan semua tahap di GPU & kenapa pilih profil `standard`?"* $\rightarrow$ Selective Search berbasis graf OpenCV dan `LinearSVC` LIBLINEAR memang berbasis CPU; hanya ekstraksi HOG pada ratusan potongan gambar (*patch*) seragam 64×64 yang cocok diproses paralel di CUDA. Profil `standard` dipilih sebagai kompromi waktu karena Selective Search makan ~1,25 detik/gambar dan stok `train` lokal pun hanya 1.154 gambar.
+### 2. Konfigurasi Terpusat (`CFG`), Portabilitas Path, dan Deteksi Perangkat (`Cell 3–4`)
+- **🎙️ UCAPKAN:** *"Semua parameter eksperimen dikumpulkan di satu tempat, `Python class CFG`, dengan profil `standard`: 350/80/160 citra, resolusi kerja 640×360, dan `SEED=42`. Sel ini juga mendeteksi lingkungan dan menguji GPU."*
+- **🧠 TEORI & KODE:** *Reprodusibilitas* = eksperimen yang diulang memberi hasil yang sama. `Python class` `CFG` menyimpan semua parameter (ukuran citra, parameter HOG, nilai IoU, `C`, dll.) beserta 3 profil (`smoke` / `standard` / `full`). Fungsi `set_seed(42)` mengunci pengacakan `random` & `numpy` sehingga sampel yang terpilih selalu sama. Fungsi `detect_environment()` menentukan folder output (Colab atau lokal). Fungsi `probe_gpu_hog()` mencoba membuat tensor kecil di GPU; bila gagal, otomatis memakai CPU.
+- **📊 OUTPUT:** **Baca:** `Profil aktif: standard | train=350, val=80, test=160`, `Status HOG: GPU (CUDA Vectorized HOG)`, GTX 1650 4 GB, dan tabel `stage_df`. **Makna:** dari 5 tahap pada tabel, hanya HOG yang berjalan di GPU. **Dampak:** GPU hanya mempercepat 1 dari 5 tahap, jadi sistem tidak otomatis menjadi *real-time* (dibuktikan di Bagian 12).
+- **🛡️ ANTI-SKAKMAT:** *"Kenapa 640×360 dan kenapa `SEED=42`?"* → 640×360 tepat setengah 1280×720: rasio 16:9 tetap, jumlah piksel 4× lebih sedikit (921.600 → 230.400) sehingga semua tahap lebih cepat. Angka 42 hanya konvensi; yang penting nilainya dikunci. *"Kenapa tidak semua di GPU?"* → Selective Search (OpenCV) dan `LinearSVC` (scikit-learn) hanya tersedia versi CPU; HOG cocok di GPU karena ratusan patch berukuran sama bisa dihitung serentak dalam satu tensor.
 
-### 3. Pengunduhan dan Penelusuran Dataset BDD100K (`Cell 5–6` / Sel Kode 3)
-- **🎙️ UCAPKAN:** *"Di sini dataset BDD100K diunduh lewat `kagglehub`—otomatis memakai cache lokal jika sudah ada—lalu folder citra dan anotasi JSON untuk `train` dan `val` dipetakan."*
-- **📊 SAMPEL OUTPUT:** `train_img: OK=True (1,160 file)` vs `train_json: OK=True (1451.2 MB)`, serta `val_img: 10,000 file` (`val_json: 208.3 MB`) $\rightarrow$ **Baca & Arti:** File label `train_json` utuh (`70.000` entri), tetapi foto fisik `train` yang tersedia hanya `1.160` file (sedangkan `val` lengkap `10.000` foto). **Dampak:** Mendasari pengambilan `350` sampel dari pool `train` dan pemecahan `val` menjadi `Validation + Test` di Bagian 4.
-- **🛡️ ANTI-SKAKMAT:** *"Kenapa folder `test` resmi dilewati dan `train_img` cuma 1.160 (bukan 70.000)?"* $\rightarrow$ Folder `test` resmi BDD100K **tidak memiliki file label JSON publik**, sehingga tak bisa dievaluasi. Salinan Kaggle ini juga hanya menyertakan 1.160 foto `train` meski `train_json`-nya lengkap, sehingga folder `val` (`10.000` foto) nanti kita pecah terpisah menjadi `Validation` dan `Test`.
+### 3. Pengunduhan dan Penelusuran Dataset BDD100K (`Cell 5–6`)
+- **🎙️ UCAPKAN:** *"Dataset BDD100K diambil lewat `kagglehub` dengan memakai cache lokal, lalu lokasi folder citra dan file anotasi JSON dicari otomatis."*
+- **🧠 TEORI & KODE:** Fungsi `download_bdd100k()` memanggil library `kagglehub` (mengunduh sekali, berikutnya memakai cache). Fungsi `find_bdd_paths()` memakai fungsi bawaan Python `os.walk` (menelusuri setiap folder dan subfolder satu per satu) untuk menemukan 4 lokasi: folder citra train, folder citra val, file train JSON, dan file val JSON. Folder `test` sengaja dilewati.
+- **📊 OUTPUT:** **Baca:** `train_img 1,160 file` | `val_img 10,000 file` | `train_json 1451.2 MB` | `val_json 208.3 MB`.
+  - **Makna — peran tiap folder di BDD100K resmi:** **`train`** (±70 ribu citra) untuk melatih model; **`val`** (10 ribu citra, label tersedia) untuk validasi; **`test`** (20 ribu citra) **labelnya tidak dipublikasikan** (dipegang penyelenggara benchmark), sehingga tidak bisa dievaluasi dan dilewati.
+  - **Kenapa angkanya beda:** file `train_json` berisi label untuk seluruh ±70 ribu citra train (itulah sebabnya 1,45 GB), tetapi salinan Kaggle ini hanya menyertakan **1.160 file citra train**. Folder `val` lengkap: 10.000 citra + label.
+  - **Dampak (keputusan desain):** Train diambil dari 1.160 citra train; Validation dan Test diambil dari 10.000 citra val yang dipecah dua tanpa irisan, sehingga Test tetap memiliki GT.
+- **🛡️ ANTI-SKAKMAT:** *"Kenapa di Bagian 4 jumlahnya menjadi 1.154, bukan 1.160?"* → Fungsi `load_records()` hanya memakai citra yang namanya tercatat di `train_json` dan bisa dibuka; 6 file tidak memenuhi syarat tersebut.
 
-### 4. Pembersihan Anotasi dan Pembagian Data — Anti Data Leakage (`Cell 7–8` / Sel Kode 4)
-- **💡 KONSEP (*Data Leakage*):** Kebocoran data uji ke tahap pelatihan/penyetelan yang membuat skor evaluasi bagus secara semu.
-- **🎙️ UCAPKAN:** *"Dari file JSON, kami hanya mengambil kotak `box2d` untuk 6 kelas target dengan menggabungkan `'person'` ke `'pedestrian'`, memperbaiki koordinat yang terbalik atau keluar batas gambar, membuang kotak objek bersisi di bawah 16 piksel, menskalakan ke 640×360, serta tetap mempertahankan empty images. Pembagian datanya steril: 350 Train diambil acak dari kumpulan data `train`, lalu 10.000 data `val` diacak dulu dan dipotong terpisah menjadi 80 Validation dan 160 Test dengan pengecekan otomatis (`assert`) untuk memastikan 0 gambar kembar."*
-- **📊 SAMPEL OUTPUT:** `train boxes valid=14,372 (dibuang kecil=6,366)` & `Dipakai -> train: 350 | val: 80 | test: 160` $\rightarrow$ **Baca & Arti:** Sekitar **`30,7%`** kotak mini (`< 16 px` di asli) di pool `train` disaring keluar (`32,4%` dari `183.403` kotak di pool `val`), dan ketiga split terverifikasi bebas foto kembar (0 irisan). **Dampak:** Menghilangkan *noise* objek sub-8 piksel (lebih kecil dari 1 *cell* HOG) saat training & evaluasi, sekaligus membatasi cakupan pengujian hanya untuk objek `>= 16 px`.
-- **🛡️ ANTI-SKAKMAT:** *"Buang ~31% kotak mini bukannya curang? Kenapa *empty images* disimpan & `Test` 2× lebih besar dari `Validation`?"* $\rightarrow$ Kotak `< 16 px` di `1280×720` menyusut jadi `< 8 px` di `640×360`—lebih kecil dari satu *cell* HOG (`8×8` px)—sehingga tak punya pola tepi; batasan ini kami nyatakan terbuka. *Empty images* disimpan untuk menguji *false positive* di adegan kosong, dan `Test` dibuat 2× `Validation` (`160` vs `80`) agar statistik per kelas & cuaca lebih stabil.
+### 4. Pembersihan Anotasi dan Pembagian Data — Anti Data Leakage (`Cell 7–8`)
+- **🎙️ UCAPKAN:** *"Anotasi JSON dibersihkan: hanya `box2d` dari 6 `class` target yang diambil, `'person'` digabung ke `'pedestrian'`, koordinat diperbaiki, `bounding box` di bawah 16 piksel dibuang, lalu semuanya diskalakan ke 640×360. Data dibagi menjadi 350 Train, 80 Validation, dan 160 Test tanpa ada citra yang sama di dua bagian."*
+- **🧠 TEORI & KODE:** *Data leakage* terjadi bila citra Test ikut dipakai melatih atau memilih parameter, sehingga skor Test terlalu optimis.
+  - Kamus (`dict`) `ALIAS = {"person": "pedestrian"}` menyamakan nama `class`.
+  - Fungsi `load_records()`: ambil `box2d` → tukar koordinat yang terbalik (`x2 < x1`) → potong koordinat agar tetap di dalam citra → buang `bounding box` bersisi `< MIN_BOX_PX = 16` → skala ke 640×360. Citra tanpa objek target tetap disimpan (`allow_empty=True`).
+  - Fungsi `build_splits()`: Train = 350 citra acak dari pool train; pool val diacak lalu 80 pertama = Validation, 160 berikutnya = Test. Tiga perintah `assert ...isdisjoint(...)` menghentikan program bila ada nama file yang sama di dua split.
+- **📊 OUTPUT:** **Baca:** `Pool train 1,154 (0 kosong) | val 10,000` • `Dipakai 350 / 80 / 160` • `train boxes valid=14,372 (dibuang kecil=6,366)` • `val/test valid=123,899 (dibuang kecil=59,504)`. **Makna:** sekitar **31%** `bounding box` dibuang (30,7% di train; 32,4% di val). Alasannya: sisi 16 piksel di 1280×720 menjadi 8 piksel di 640×360, setara **1 `cell` HOG**; objek yang lebih kecil tidak memiliki pola tepi yang bisa dibaca HOG. **Dampak:** sistem dilatih dan dinilai hanya untuk objek ≥16 piksel (batasan yang dinyatakan terbuka), dan ketiga split terjamin steril.
+- **🛡️ ANTI-SKAKMAT:** *"Kenapa hanya 590 citra?"* → Selective Search ±1,25 detik/citra; 11.000 citra ≈ 4 jam hanya untuk proposal, sedangkan profil `standard` selesai dalam hitungan menit. *"Kenapa Validation dan Test dipisah?"* → Validation boleh dipakai berulang untuk memilih model dan `T*`; Test hanya dipakai sekali di akhir. Bila disatukan, Test ikut tersetel (*leakage*). Test dibuat 2× Validation agar statistik per `class` dan kondisi lebih stabil. *"Train 0 citra kosong, Test 1?"* → Semua 1.154 citra train kebetulan memuat objek target; Test memuat 1 citra tanpa objek target untuk menguji `FP` pada jalan kosong.
 
-### 5. Eksplorasi Data (EDA) dan Verifikasi Visual Ground Truth (`Cell 9–10` / Sel Kode 5)
-- **💡 KONSEP (EDA):** *Exploratory Data Analysis*—pemeriksaan distribusi kelas, kondisi waktu, dan akurasi kotak label sebelum melatih model agar potensi bias terbaca sejak awal.
-- **🎙️ UCAPKAN:** *"Sebelum melatih model, kami melakukan EDA dan menemukan dua ketimpangan besar: ketimpangan jumlah kelas hingga 45,6 kali lipat antara mobil dan bus, serta pergeseran waktu siang-malam antara data latih dan data uji. Tiga foto contoh di bawah memastikan konversi koordinat GT sudah menempel presisi pada objeknya."*
-- **📊 SAMPEL OUTPUT (Ambil 3 sampel kontras):**
-  - **Sampel Kelas (`eda_distributions.png` kiri):** Di `Train` (`4.483` GT), `car = 2.736` vs `bus = 60` (`45,6×`). **Arti & Dampak:** Tanpa penyeimbang, SVM akan bias ke `car`—itulah alasan kita membatasi jumlah *patch* positif maks. `1.400`/kelas & memakai `class_weight="balanced"` di Bagian 8.
-  - **Sampel Waktu (`eda_distributions.png` kanan):** `Train` `night = 196` (`56,0%`) vs `Test` `daytime = 83` (`51,9%`). **Arti & Dampak:** Terjadi *domain shift* siang–malam yang menjelaskan anomali performa malam vs siang di Bagian 11.
-  - **Sampel Visual (`sample_ground_truth.png`):** Foto ke-1 (`night | clear`) kotak GT menempel pas di mobil/rambu $\rightarrow$ bukti skala `×0,5` dan warna `RGB` akurat sebelum fitur diekstrak.
-- **🛡️ ANTI-SKAKMAT:** *"Risiko *class imbalance* `45,6×` apa & bagaimana solusinya?"* $\rightarrow$ Model akan bias ke `car`. Di Section 8 kita menahannya lewat batas sampel per kelas (`cap 1.400`) + `class_weight="balanced"` pada `LinearSVC`.
+### 5. Eksplorasi Data (EDA) dan Verifikasi Visual Ground Truth (`Cell 9–10`)
+- **🎙️ UCAPKAN:** *"EDA memeriksa isi data sebelum pelatihan. Ditemukan ketimpangan jumlah objek antar-`class` hingga 45,6 kali, serta perbedaan komposisi siang–malam antara Train dan Test. Tiga contoh citra memastikan posisi `bounding box` GT sudah tepat."*
+- **🧠 TEORI & KODE:** EDA (*Exploratory Data Analysis*) = memeriksa sebaran data agar keputusan pelatihan berdasarkan fakta. Fungsi `count_instances()` menghasilkan tabel `DataFrame` `stats_df` (jumlah objek per `class`) dan `tod_df` (jumlah citra per waktu); fungsi `draw_boxes()` menggambar GT di atas citra.
+- **📊 OUTPUT:**
+  - **`stats_df`:** Train berisi 4.483 objek dari 350 citra (±12,8 objek/citra); `car` 2.736 vs `bus` 60 → **45,6×**. **Makna:** *class imbalance*. **Dampak:** tanpa penanganan, SVM akan cenderung memilih `car`; di Bagian 8 ditangani dengan batas 1.400 sampel/`class` dan `class_weight="balanced"`.
+  - **`tod_df`:** Train `night` 196 (56%) vs Test `daytime` 83 (51,9%). **Makna:** *domain shift*—Train berasal dari folder train Kaggle (banyak malam), Test dari folder val (lebih banyak siang). **Dampak:** menjelaskan hasil `night > daytime` di Bagian 11.
+  - **`sample_ground_truth.png`:** GT menempel tepat pada objek → skala 0,5× dan konversi warna BGR→RGB sudah benar.
+- **🛡️ ANTI-SKAKMAT:** *"Kenapa objek 4.483 lebih banyak dari citra 350?"* → Satu citra jalan kota memuat banyak objek sekaligus (±12,8). *"Apa itu `class_weight="balanced"`?"* → Kesalahan pada `class` bersampel sedikit diberi bobot lebih besar: `bobot = n_sampel ÷ (7 × n_sampel_class)`.
 
-### 6. Selective Search: Pembangkitan Kandidat Objek & Hitung Manual (`Cell 11–12` / Sel Kode 6)
-- **💡 KONSEP (*Region Proposal* & *Selective Search*):** *Region proposal* adalah kotak kandidat lokasi sebelum diketahui kelasnya. **Selective Search** memecah citra menjadi *superpixel* homogen lalu menggabungkannya secara hierarkis (*bottom-up*) berdasarkan kemiripan warna, tekstur, ukuran, dan kecocokan ruang (*fill*)—jauh lebih hemat daripada *sliding window* ratusan ribu kotak.
-- **🎙️ UCAPKAN:** *"Selective Search dijalankan pada resolusi 480×270 mode `fast` untuk menghasilkan maksimal 650 proposal per gambar, lalu diskala 4/3 kali ke 640×360 dan disimpan dalam cache. Contoh manual di markdown menunjukkan konversi koordinat dan IoU 0,333 yang masuk zona abu-abu 0,30–0,50 (setengah kena, batasnya rancu) sehingga diabaikan saat latih. Temuan terpenting: recall proposal di Validation hanya 35,3%—berarti 64,7% objek sudah gugur sebelum masuk tahap berikutnya."*
-- **📊 SAMPEL OUTPUT:** `[Cache HIT]` pada ketiga split (rata-rata `~650` proposal/foto) dan **`Recall Proposal Validation = 35,3%`** $\rightarrow$ **Baca & Arti:** Hanya ~1 dari 3 objek asli yang berhasil masuk kotak kandidat; di **`selective_search_examples.png`** baris 2 (kanan), **0 dari 40 proposal teratas** berwarna hijau (kotak kuning di badan bus hanya memotong bagian tulisan sehingga `IoU < 0,5`). **Dampak:** Angka `35,3%` menjadi **batas atas (*ceiling*) mutlak** recall detektor—**`64,7%` objek mustahil ditemukan oleh SVM** karena kotaknya sudah hilang di tahap ini.
-- **🛡️ ANTI-SKAKMAT:** *"Kenapa `480×270` & maks. `650`, & kenapa GT disuntik (`inject_gt=True`) ke `Train` tapi tidak ke `Validation`/`Test`?"* $\rightarrow$ `480×270` dan `650` kotak adalah kompromi waktu komputasi (~1,25 detik/gambar). GT hanya diselipkan di `Train` agar kelas langka (`bus`) punya contoh utuh saat belajar; di `Validation`/`Test` wajib `False` (100% murni keluaran Selective Search) tanpa bocoran GT.
+### 6. Selective Search: Pembangkitan Kandidat Objek & Hitung Manual (`Cell 11–12`)
+- **🎙️ UCAPKAN:** *"Selective Search dijalankan pada 480×270 mode `fast`, menghasilkan maksimal 650 `region proposal` per citra, lalu koordinatnya dikali 4/3 ke 640×360 dan disimpan ke cache. Temuan terpenting: `proposal recall` Validation hanya 35,3%."*
+- **🧠 TEORI & KODE:** Konsep: lihat Peta Tahap 1. Untuk pelatihan, tiap proposal diberi label berdasarkan `IoU`-nya dengan GT: `≥ 0,50` = positif, `≤ 0,30` = `background`, di antaranya dibuang. Contoh notebook `IoU = 0,333` dibuang karena objek hanya tertutup sebagian sehingga labelnya ambigu.
+  - Fungsi `_extract_ss_single()`: resize ke 480×270 → Selective Search mode `fast` → ubah `(x, y, w, h)` menjadi `(x1, y1, x2, y2)` dan kalikan 4/3 → buang sisi `< 12 px` → hapus koordinat duplikat → ambil 650 teratas → khusus Train, tambahkan GT (`inject_gt=True`).
+  - `ThreadPoolExecutor(8)` (`Python class` untuk paralelisme): 8 citra diproses bersamaan.
+  - Fungsi `split_cache_key()`: hash `sha256` dari parameter + daftar file menjadi nama file cache; parameter berubah = cache baru, sehingga cache lama tidak tercampur.
+  - Fungsi `compute_iou_matrix()` menghitung `IoU` semua pasangan sekaligus; fungsi `proposal_recall_at_iou()` menghitung % GT yang memiliki minimal 1 proposal dengan `IoU ≥ 0,50`.
+- **📊 OUTPUT:** **Baca:** `[Cache HIT] train 648,7 | val 650,0 | test 646,4 proposal/citra` (*Cache HIT* = diambil dari file cache, tidak dihitung ulang), `Recall Proposal Validation = 35,3%`, dan `selective_search_examples.png`. **Makna:** dari semua GT Validation, hanya 35,3% yang tertutup proposal dengan `IoU ≥ 0,50`; **64,7% sudah hilang sebelum HOG dan SVM bekerja**. Di gambar baris 2, 0 dari 40 proposal teratas berwarna hijau: proposal pada badan `bus` hanya menutup sebagian (area tulisan), sehingga `IoU < 0,5`. **Dampak:** 35,3% adalah **batas atas Recall seluruh sistem**—SVM tidak bisa menemukan objek yang tidak memiliki proposal.
+- **🛡️ ANTI-SKAKMAT:** *"Kenapa 480×270 lalu dikali 4/3?"* → 480×270 tetap 16:9 dengan ±56% piksel 640×360, sehingga Selective Search lebih cepat; `640/480 = 360/270 = 4/3` mengembalikan koordinat ke resolusi kerja. *"Kenapa rata-rata di bawah 650?"* → 650 adalah batas maksimum; pada sebagian citra jumlah proposal unik ≥12 px kurang dari itu. *"`inject_gt` di Train curang?"* → Tidak; hanya di Train agar `class` langka punya contoh positif utuh, sedangkan Validation/Test memakai `inject_gt=False`. *"`ThreadPoolExecutor` terhambat GIL?"* → Fungsi Selective Search berjalan di kode C++ OpenCV yang melepas GIL, sehingga thread benar-benar paralel.
 
-### 7. Ekstraksi Fitur HOG: Konsep Dasar & Hitung Manual (`Cell 13–14` / Sel Kode 7)
-- **💡 KONSEP (HOG):** *Histogram of Oriented Gradients*—ekstraktor fitur bentuk klasik yang merangkum **arah dan ketajaman gradien garis tepi** di petak lokal, sehingga stabil terhadap perbedaan warna cat dan perubahan cahaya.
-- **🎙️ UCAPKAN:** *"Setiap kotak diberi padding konteks 8%, diseragamkan menjadi 64×64, diredam perbedaan terang-gelapnya dengan akar kuadrat, lalu dihitung arah garis tepinya ke dalam 9 kelompok sudut (orientasi 0°–180°) pada grid 8×8 cell dan dinormalisasi `L2-Hys` per blok 2×2 menjadi vektor 1.764 fitur. Uji paritas membuktikan versi GPU CUDA kami identik 100% secara matematis dengan CPU dan `skimage`."*
-- **📊 SAMPEL OUTPUT:** `Parity GPU CUDA vs skimage: dim=1764 | min_cos=1.000000 | max_diff=0.000001` & **`hog_feature_examples.png`** kolom 4 (`traffic sign "25"`) $\rightarrow$ **Baca & Arti:** Vektor GPU identik dengan CPU rujukan (`1e-6` hanya pembulatan *float32*), dan peta HOG rambu `"25"` membentuk **bingkai persegi kuning tegas** (sedangkan 3 `traffic light` buram/silau di atas masih menyisakan pola cincin). **Dampak:** Percepatan GPU **0% mengubah akurasi**, dan ketegasan pola bingkai ini menjelaskan mengapa `traffic sign` menjadi kelas terbaik di Bagian 10!
-- **🛡️ ANTI-SKAKMAT:** *"Kenapa HOG bukan RGB mentah, & apa kelemahan `64×64`?"* $\rightarrow$ RGB mentah sensitif terhadap warna cat & bayangan, sedangkan HOG fokus pada siluet tepi (`sqrt` + `L2-Hys` meredam silau). Kelemahannya: memaksa semua kotak ke persegi `64×64` mendistorsi *aspect ratio* (`bus`/`pedestrian` gepeng), memburamkan objek kecil, dan membuang informasi warna lampu lalu lintas.
+### 7. Ekstraksi Fitur HOG: Konsep Dasar & Hitung Manual (`Cell 13–14`)
+- **🎙️ UCAPKAN:** *"Setiap proposal dipotong dengan tambahan 8% di sekelilingnya, diubah ke 64×64, lalu diekstraksi HOG menjadi 1.764 angka. Uji paritas membuktikan versi GPU memberi hasil yang sama dengan `skimage`."*
+- **🧠 TEORI & KODE:** Konsep dan contoh hitungan: lihat Peta Tahap 2.
+  - Fungsi `crop_patches_from_bgr()`: potong area proposal + `padding` 8% (`HOG_PAD_FRAC = 0.08`) agar garis tepi terluar objek ikut terbaca → resize 64×64 → BGR ke RGB.
+  - Fungsi `extract_hog_cpu()` (NumPy) dan `_hog_gpu_chunk()` (PyTorch CUDA): rumus HOG sama persis, diproses per batch (ratusan patch sekaligus), bukan satu per satu.
+  - Fungsi `extract_hog_gpu()`: bila memori GPU penuh (*out of memory*), ukuran batch dibagi 2; bila tetap gagal, batch tersebut dialihkan ke CPU.
+  - `skimage.feature.hog` dipakai sebagai implementasi rujukan untuk uji paritas.
+- **📊 OUTPUT:** **Baca:** `Parity CPU NumPy vs skimage: min_cos=1.000000 | max_diff=0.000000` dan `Parity GPU CUDA vs skimage: min_cos=1.000000 | max_diff=0.000001`. **Makna:** *cosine similarity* 1 = arah vektor identik; selisih maksimum 0,000001 hanya pembulatan *float32*, jadi GPU tidak mengubah akurasi. Pada `hog_feature_examples.png`, `traffic sign "25"` menghasilkan pola tepi persegi yang tegas di sepanjang bingkainya, sedangkan 3 `traffic light` (buram/terlalu terang) hanya menghasilkan pola melingkar yang samar. **Dampak:** menjelaskan kenapa `traffic sign` mendapat AP tertinggi di Bagian 10.
+- **🛡️ ANTI-SKAKMAT:** *"Kenapa semua dijadikan 64×64?"* → `LinearSVC` membutuhkan panjang fitur yang sama untuk semua sampel; 64×64 selalu menghasilkan 1.764 angka. *"Kenapa 0°–180°, bukan 360°?"* → Dengan rentang 0°–180° (*unsigned*), tepi gelap→terang dan terang→gelap pada arah yang sama masuk bin yang sama; mobil gelap di jalan terang dan mobil terang di jalan gelap menghasilkan pola mirip. *"Kelemahannya?"* → Resize paksa ke persegi mengubah proporsi `bus`/`pedestrian`, objek kecil menjadi buram saat diperbesar, dan informasi warna (merah/hijau lampu) hilang.
 
-### 8. Pelatihan Linear SVM dan *Hard Negative Mining* (`Cell 15–16` / Sel Kode 8)
-- **💡 KONSEP (Linear SVM & HNM):** **`LinearSVC`** mencari bidang pemisah (*hyperplane*) ber-margin selebar mungkin di ruang 1.764 fitur dengan skema *One-vs-Rest* (`background` + 6 kelas). ***Hard Negative Mining* (HNM)** melatih model 2 putaran dengan menjaring kotak `background` yang paling menipu model Putaran 1 untuk dijadikan bahan latih ulang Putaran 2.
-- **🎙️ UCAPKAN:** *"Skor deteksi dihitung dari selisih `margin kelas objek tertinggi − margin background`—jadi skor tinggi berarti kotak itu jauh lebih mirip suatu kelas objek dibanding latar belakang, seperti contoh tiang lampu dengan skor keliru +0,72 di layar. Pada Putaran 1 kami melatih 7.956 patch dengan background acak, lalu HNM memindai 150 gambar train dan menjaring 2.992 pengecoh tersulit sehingga Putaran 2 berlatih dengan 10.948 patch dan menaikkan mAP validasi sebesar 23% relatif."*
-- **📊 SAMPEL OUTPUT:** `Val macro mAP@0.5: Putaran 1 = 0,0164` $\rightarrow$ `Putaran 2 = 0,0202` (`weighted 0,0372 -> 0,0392`, iterasi `12 -> 13` konvergen, **`svm_training_hard_mining.png`**) $\rightarrow$ **Baca & Arti:** Menambah `2.992` pengecoh (`background` di grafik kiri melonjak `3.500 -> 6.492`) menaikkan kualitas ranking validasi **+23% relatif**. **Dampak:** Membuktikan HNM berhasil menekan skor *false positive* di background sulit sehingga Putaran 2 otomatis terpilih, meski lonjakan sampel `background` ikut membesarkan penalti `bus` pada bobot `balanced`.
-- **🛡️ ANTI-SKAKMAT:** *"Kenapa `LinearSVC` bukan neural network, kenapa tak ada kurva *loss vs epoch*, & apa efek samping HNM?"* $\rightarrow$ Jalur klasik non-DL; `LinearSVC` menyelesaikan optimasi konveks (langsung mencari titik minimum global hingga konvergen, bukan bertahap per *epoch* SGD), `dual=False` (primal) lebih cepat saat sampel (`~8–11 ribu`) > fitur (`1.764`), plus `C=0,05` (regularisasi kuat anti-*overfitting*). Efek sampingnya: saat `background` naik 2× dengan `class_weight="balanced"`, penalti `bus` melonjak sehingga model agresif menebak `bus`/`truck` (memicu banyak FP di Section 10).
+### 8. Pelatihan Linear SVM dan Hard Negative Mining (`Cell 15–16`)
+- **🎙️ UCAPKAN:** *"Linear SVM dilatih membedakan 6 `object class` dan `background` dari `feature vector` HOG. Putaran 1 memakai 7.956 patch; Hard Negative Mining menambahkan 2.992 `background` yang paling sering keliru, sehingga Putaran 2 memakai 10.948 patch dan mAP Validation naik 23% relatif."*
+- **🧠 TEORI & KODE:** Konsep: lihat Peta Tahap 3.
+  - Fungsi `assign_proposal_labels()`: `IoU ≥ 0,50` → `class` GT; `≤ 0,30` → `0` (`background`); di antaranya → `-1` (dibuang).
+  - Fungsi `build_round1_dataset()`: positif maks. 1.400/`class` (`POS_PER_CLASS_CAP`), `background` acak maks. 3.500, lalu ekstraksi HOG.
+  - Fungsi `fit_linear_svm()`: melatih `LinearSVC(C=0.05, class_weight="balanced", dual=False)`.
+  - Fungsi `mine_hard_negatives()`: model Putaran 1 menilai proposal `background` di 150 citra Train; diambil hingga 20 `background` berskor tertinggi per citra (umumnya skor `> −0,10`).
+  - Fungsi `score_image_proposals()`: `decision_function()` → selisih terhadap `margin_background` → `argmax` → 1 `class` + 1 skor per proposal.
+  - Model terbaik dipilih berdasarkan mAP **Validation**, bukan Test.
+- **📊 OUTPUT:** **Baca:** `Distribusi Putaran 1: bg 3500, car 1400, pedestrian 560, traffic sign 1400, traffic light 644, truck 263, bus 189` • `Putaran 1: 7.956 sampel, iter=12 → Val mAP 0,0164` • `HNM +2.992` • `Putaran 2: 10.948 sampel, iter=13 → Val mAP 0,0202` • `svm_training_hard_mining.png`.
+  - **Makna:** hanya `car` dan `traffic sign` yang mencapai batas 1.400; `class` lain memang tidak punya patch positif lebih banyak (`bus` hanya 189). HNM menaikkan mAP Validation 0,0164 → 0,0202 (**+23%**), sehingga Putaran 2 dipilih. *"Konvergen"* = optimasi berhenti karena solusinya sudah stabil, bukan karena batas iterasi.
+  - **Dampak (efek samping):** dengan `balanced`, bobot `bus` naik dari **6,0 → 8,3** dan bobot `background` turun dari **0,33 → 0,24** karena `background` bertambah hampir 2×. Model menjadi lebih sering menebak `bus` → **486 `FP` `bus`** di Bagian 10.
+- **🛡️ ANTI-SKAKMAT:** *"Kenapa tidak memakai semua 350×650 ≈ 227 ribu patch?"* → Sekitar 98% proposal adalah `background`; jumlahnya dibatasi agar seimbang dan cepat. *"Kenapa HNM 2.992, bukan 3.500?"* → Batas efektifnya 150 citra × 20 = 3.000, dan beberapa citra tidak punya 20 kandidat. *"Arti `C=0,05` dan `dual=False`?"* → `C` kecil = regularisasi kuat: model boleh salah pada sebagian sampel latih demi `margin` yang lebih lebar, sehingga *overfitting* pada 1.764 fitur tertekan. `dual=False` menyelesaikan formulasi primal, lebih cepat saat jumlah sampel (±8–11 ribu) lebih besar dari jumlah fitur (1.764). *"Kenapa tidak ada kurva loss per epoch?"* → `LinearSVC` menyelesaikan optimasi konveks (hanya ada satu solusi optimum) dengan solver LIBLINEAR sampai konvergen; tidak ada konsep epoch seperti pada *neural network*.
 
-### 9. Non-Maximum Suppression (NMS) dan Penentuan Threshold pada Validation (`Cell 17–18` / Sel Kode 9)
-- **💡 KONSEP (*Class-wise NMS* & *Threshold* `T*`):** **NMS** mempertahankan kotak berskor tertinggi lalu menghapus duplikat **pada kelas yang sama** jika `IoU >= 0,45` (contoh manual: `K1` `+1,40` menghapus `K2` `+0,95` karena `IoU=0,74`, sementara `K4` `pedestrian` tetap aman). **`T*`** adalah ambang minimal skor agar deteksi ditampilkan.
-- **🎙️ UCAPKAN:** *"Setelah kotak duplikat dibersihkan per kelas oleh NMS, kami menyapu 35 kandidat threshold pada Validation Set untuk mencari nilai micro-F1 tertinggi (keseimbangan terbaik Precision dan Recall), lalu mengunci model dan threshold terpilih `T* = +0,701` ke file `.joblib` sebelum menyentuh Test Set."*
-- **📊 SAMPEL OUTPUT:** `T* = +0.701 | P=0.062 | R=0.097 | F1=0.075` & kurva **`validation_threshold_sweep.png`** (`Precision` naik `~0,024 -> ~0,268`) $\rightarrow$ **Baca & Arti:** Memperketat batas skor menaikkan ketepatan **~11× lipat** dan mencapai puncak `F1` di `+0,701`. **Dampak:** Membuktikan skor SVM **informatif (bukan tebakan acak)** dan mengunci 1 standar `T*` ke disk agar `Test` dievaluasi tanpa penyetelan ulang.
-- **🛡️ ANTI-SKAKMAT:** *"Kenapa NMS per kelas & kenapa 1 threshold global `+0,701`?"* $\rightarrow$ *Class-wise* mencegah objek beda kelas yang berdekatan (`pedestrian` di sebelah `car`) saling menghapus. `T*` dikunci di `Validation` agar `Test` bebas *data leakage*, dan memakai 1 angka global karena jumlah GT `bus` (`16`) & `truck` (`27`) di `Validation` terlalu sedikit untuk menyetel threshold terpisah tanpa risiko *overfitting*.
+### 9. Non-Maximum Suppression (NMS) dan Penentuan Threshold pada Validation (`Cell 17–18`)
+- **🎙️ UCAPKAN:** *"Deteksi duplikat dihapus per `class` dengan NMS. Lalu pada Validation kami mencoba 35 nilai threshold dan memilih yang memberi F1 tertinggi, yaitu `T* = +0,701`. Model dan `T*` disimpan ke file sebelum Test disentuh."*
+- **🧠 TEORI & KODE:** Konsep dan contoh `K1`–`K4`: lihat Peta Tahap 4. Fungsi `nms_per_class()` menghapus deteksi `class` sama dengan `IoU ≥ NMS_IOU = 0.45` dan menyimpan maks. 100 deteksi/citra. Penyapuan threshold memakai fungsi `precision_recall_f1()` pada Validation. Fungsi `joblib.dump()` menyimpan model + `T*` ke `classic_hog_svm_bundle.joblib`.
+- **📊 OUTPUT:** **Baca:** `T* = +0.701 | P=0.062 | R=0.097 | F1=0.075` dan `validation_threshold_sweep.png`. **Makna:** saat threshold dinaikkan, Recall turun (lebih sedikit deteksi yang lolos) dan Precision naik dari ±0,024 menjadi ±0,268 (**±11×**). Precision yang naik seiring skor membuktikan skor SVM **bermakna**: deteksi berskor tinggi memang lebih sering benar. Titik keseimbangan terbaik (F1 tertinggi) ada di +0,701. **Dampak:** satu nilai `T*` dikunci, dan Test dinilai tanpa penyetelan ulang.
+- **🛡️ ANTI-SKAKMAT:** *"Kenapa NMS per `class`?"* → Objek berbeda `class` yang berdekatan (`pedestrian` di samping `car`) tidak boleh saling menghapus. *"Kenapa satu threshold global?"* → GT `bus` (16) dan `truck` (27) di Validation terlalu sedikit untuk menyetel threshold per `class` tanpa *overfitting*. *"Kenapa F1 Validation 0,075 tetapi Test 0,063?"* → `T*` disetel di Validation lalu dipakai apa adanya pada data baru; penurunan kecil ini wajar (*generalization gap*) dan menunjukkan Test tidak ikut disetel.
 
-### 10. Evaluasi Akhir pada Data Uji (*Test Set*) & Hitung Manual (`Cell 19–20` / Sel Kode 10)
-- **💡 KONSEP (`mAP@0.5` vs `P/R/F1`):** `mAP@0.5` menghitung luas di bawah kurva *Precision–Recall* pada **seluruh peringkat skor** tanpa dipotong `T*` (`macro` = rata-rata 6 kelas setara; `weighted` = diboboti `n_GT`). Sebaliknya, `P/R/F1` (`micro`) mengukur performa operasional hanya untuk prediksi **`>= T*`**.
-- **🎙️ UCAPKAN:** *"Di tahap ini bundel model dan `T* = +0,701` yang sudah terkunci dimuat ulang untuk diuji sekali jalan pada 160 gambar Test—berisi 1.876 objek GT dan 1 gambar kosong—menggunakan aturan 1-to-1 greedy matching (1 GT hanya boleh diklaim 1 prediksi berskor tertinggi, seperti contoh manual `P=0,333, R=0,500, F1=0,400` di layar)."*
-- **📊 SAMPEL OUTPUT (Ambil ringkasan & 2 baris kontras tabel):**
-  - **Ringkasan `ALL (micro)`:** `mAP macro = 0,0150` (`weighted = 0,0271`), `TP=152 | FP=2.777 | FN=1.724` (`P=0,052 | R=0,081 | F1=0,063`). **Arti & Dampak:** Rata-rata per foto hanya menangkap **`0,95` objek benar** disertai **`17,4` salah tebak**—menunjukkan banjir `FP` & hilangnya proposal awal menekan kurva PR.
-  - **Kontras Kelas (`traffic sign` vs `bus`):** `traffic sign` meraih **`AP=0,053 | F1=0,102` (`43/279` GT)**, sedangkan `bus` **`AP=0,000 | 1/26 GT` namun memproduksi `486 FP`!** **Arti & Dampak:** Rambu unggul karena tepi bingkainya kaku dan konsisten, sementara `bus` membuktikan efek samping bobot `balanced` + threshold global pada kelas langka (`18,7×` lebih banyak FP dibanding jumlah GT-nya).
-- **🛡️ ANTI-SKAKMAT:** *"Kok `mAP` cuma `1,5%`? Kodenya error ya, & kenapa `traffic sign` unggul tapi `bus`/`truck` banjir FP?"* $\rightarrow$ Bukan *bug* (lolos semua *self-test* Section 12). Penyebabnya adalah **corong kehilangan performa**: **64,7% objek hilang di Selective Search (`recall 35,3%`)**, separuhnya hilang di SVM+NMS (`~18,6%`), turun ke `8,1%` setelah `T*`, plus `17,4` FP/gambar & tidak adanya *bounding box regression* (penggeser koordinat kotak agar lebih pas).
+### 10. Evaluasi Akhir pada Test Set & Hitung Manual (`Cell 19–20`)
+- **🎙️ UCAPKAN:** *"Model dan `T*` dimuat ulang dari file, lalu diuji sekali pada 160 citra Test berisi 1.876 objek GT. Satu GT hanya boleh dipasangkan dengan satu deteksi—contoh manual di layar menghasilkan P=0,333, R=0,500, dan F1=0,400."*
+- **🧠 TEORI & KODE:** Fungsi `joblib.load()` memuat bundel yang dikunci di Bagian 9 → fungsi `predict_split()` menjalankan pipeline lengkap pada 160 citra → fungsi `compute_map50()` + `compute_ap_from_pr()` menghitung AP per `class` dari **semua** deteksi yang diurutkan menurut skor (tanpa `T*`) → fungsi `precision_recall_f1()` menghitung `TP`/`FP`/`FN` **hanya untuk deteksi ≥ `T*`**. Aturan pencocokan: deteksi diurutkan dari skor tertinggi; masing-masing dipasangkan ke GT `class` sama dengan `IoU` tertinggi yang belum terpakai; `IoU ≥ 0,50` → `TP`, selain itu `FP`; GT yang tersisa → `FN`.
+- **📊 OUTPUT:**
+  - **Baca (total):** `macro mAP@0.5 = 0,0150 | weighted = 0,0271 | TP=152 | FP=2.777 | FN=1.724 | P=0,052 | R=0,081 | F1=0,063`. **Makna:** per citra, rata-rata **0,95 deteksi benar dan 17,4 deteksi salah** dari ±11,7 objek GT. Penyebabnya berantai (Validation): **35,3%** GT tertutup proposal → **±18,6%** terdeteksi setelah SVM + NMS (pada threshold terendah) → **9,7%** pada `T*` (di Test: 8,1%).
+  - **Baca (per `class`):** `traffic sign` AP 0,053, F1 0,102 (43 dari 279 GT); `car` AP 0,028 (93 dari 1.231 GT); `bus` AP ≈0,000, hanya 1 dari 26 GT, tetapi **486 `FP`**. **Makna:** `traffic sign` unggul karena bentuk tepinya konsisten (bingkai kaku); `bus` gagal karena sampelnya sedikit dan bobot `balanced`-nya tinggi sehingga terlalu sering ditebak.
+- **🛡️ ANTI-SKAKMAT:** *"mAP cuma 1,5%—bug?"* → Bukan: 4 *unit self-test* lulus (Bagian 12). Angka rendah berasal dari rantai kehilangan di atas dan tidak adanya `bounding box regression` (koreksi posisi kotak setelah klasifikasi). *"Kenapa macro ≠ weighted?"* → macro = rata-rata 6 AP dengan bobot sama (4 `class` dengan AP < 0,006 menarik nilainya turun); weighted = AP diboboti jumlah GT (`car` dengan 1.231 GT mendominasi). *"Kenapa mAP jauh lebih kecil dari F1?"* → AP adalah luas di bawah kurva Precision–Recall; karena Recall maksimum hanya ±19% (Validation), luasnya pasti kecil. Selain itu, macro mAP memberi bobot sama pada `class` yang lemah, sedangkan micro-F1 menggabungkan semua deteksi (didominasi `car`). *"Kenapa `IoU 0,50`, bukan 0,75?"* → Standar PASCAL VOC; tanpa `bounding box regression`, posisi proposal jarang cukup presisi untuk `IoU 0,75`.
 
-### 11. Analisis Kondisi Pencahayaan/Cuaca dan Diagnosis Kesalahan (`Cell 21–22` / Sel Kode 11)
-- **🎙️ UCAPKAN:** *"Terakhir sebelum benchmark, kami membedah performa per kondisi siang/malam/cuaca serta menampilkan visual sebelum vs sesudah NMS dan 3 contoh diagnosis TP/FP/FN secara jujur."*
-- **📊 SAMPEL OUTPUT (Ambil 1 sampel per visual):**
-  - **Kondisi (`condition_map50.png`):** Baris `night` (`mAP=0,031`, `n=63`) > `daytime` (`0,013`, `n=83`). **Arti & Dampak:** Menolak klaim sederhana bahwa malam pasti terburuk pada model ini, karena `56%` `Train` memang malam dan banyak subset cuaca `< 20` foto (`16` foto `"undefined"`).
-  - **NMS (`before_after_nms.png`):** Kiri & kanan sama-sama **`11 vs 11` kotak**. **Arti & Dampak:** Di foto ke-0 semua kotak bertumpuk ternyata **berbeda kelas**, membuktikan *class-wise NMS* sengaja menjaga objek beda kelas agar tidak saling hapus.
-  - **Diagnosis (`prediction_examples_tp_fp_fn.png`):** Foto 2 (`TP=0, FP=9`): papan toko terang **"FLIGHT 23"** dikira `bus/truck/traffic light`; Foto 3 (`TP=1, FP=6`): rambu *"DO NOT BLOCK"* kena Hijau (`+1,37`), tapi kotak geser `+1,11` lolos NMS jadi Oranye (`FP`). **Arti & Dampak:** Menunjukkan dua batas nyata metode klasik: HOG mudah tertipu teks/persegi kontras tinggi di `64×64`, dan tanpa *bounding box regression* kotak agak geser langsung menjadi `FP`.
-- **🛡️ ANTI-SKAKMAT:** *"Kenapa `night` unggul dari `daytime`, & kenapa total foto cuaca cuma 144 (bukan 160)?"* $\rightarrow$ `16` gambar `Test` berlabel cuaca `"undefined"`. `night` tampak lebih tinggi bukan karena malam lebih mudah, melainkan karena selisih tipis di angka sangat rendah (`0,01–0,03`, rentan *noise* sampel), **56% data `Train` adalah malam**, latar malam yang gelap meredam garis tepi gedung/pohon yang biasa mengecoh HOG, banyak grup cuaca bersampel kecil (`< 20`), plus ketidakakuratan metadata BDD100K (Foto 1 tampak gelap malam tetapi label bawaannya tertulis `"daytime"`).
+### 11. Analisis Kondisi Pencahayaan/Cuaca dan Diagnosis Kesalahan (`Cell 21–22`)
+- **🎙️ UCAPKAN:** *"Bagian ini membedah hasil Test per kondisi waktu dan cuaca, membandingkan hasil sebelum dan sesudah NMS, serta menampilkan 3 contoh kesalahan."*
+- **🧠 TEORI & KODE:** Fungsi `evaluate_by_attribute()` memecah Test berdasarkan `timeofday`/`weather`; grup berisi < 5 citra dilewati dan grup < 20 citra diberi catatan *"sampel kecil"*. Fungsi `classify_image_tp_fp()` mewarnai deteksi: hijau = `TP`, oranye = `FP`.
+- **📊 OUTPUT:**
+  - **`condition_map50.png`:** `night` mAP 0,031 (63 citra) > `daytime` 0,013 (83 citra). **Makna:** ini **tidak** berarti malam lebih mudah. Penyebabnya: 56% Train adalah malam (model lebih terbiasa), latar malam yang gelap memunculkan lebih sedikit tepi gedung/pohon yang bisa memicu `FP`, selisih absolutnya sangat kecil, dan metadata BDD100K tidak selalu akurat (Foto 1 tampak malam tetapi berlabel `"daytime"`). Data cuaca hanya 144 citra karena 16 citra memiliki nilai `weather` di luar 5 kategori yang dianalisis (mis. `"undefined"`).
+  - **`before_after_nms.png`:** kiri 11 vs kanan 11 deteksi. **Makna:** pada citra ini tidak ada pasangan `class` sama dengan `IoU ≥ 0,45`; deteksi yang tumpang-tindih berbeda `class`, sehingga semuanya dipertahankan.
+  - **`prediction_examples_tp_fp_fn.png`:** Foto 2 (`TP` 0, `FP` 9): papan toko *"FLIGHT 23"* diprediksi `bus`/`truck`/`traffic light`, karena HOG hanya membaca pola tepi dan papan persegi berkontras tinggi menghasilkan pola mirip objek. Foto 3 (`TP` 1, `FP` 6): rambu *"DO NOT BLOCK"* terdeteksi tepat dengan skor +1,37 (hijau), tetapi deteksi kedua +1,11 yang sedikit bergeser (`IoU < 0,5` dengan GT) tetap lolos NMS (`IoU` keduanya `< 0,45`) dan dihitung `FP`.
+- **🛡️ ANTI-SKAKMAT:** *"11 vs 11 dan label `bus (+0,79)` baru terlihat di kanan—NMS-nya jalan?"* → Isinya sama 11 deteksi; gambar kiri digambar menurut urutan proposal, gambar kanan menurut urutan skor, sehingga label yang tertimpa berbeda. Bukti NMS menghapus duplikat ada di *unit self-test* #2 Bagian 12.
 
-### 12. Pengukuran Kecepatan per Tahap, Uji Mandiri Integritas, dan Ekspor Hasil (`Cell 23–24` / Sel Kode 12)
-- **🎙️ UCAPKAN:** *"Di sel penutup, kami mengukur latensi tiap tahap pada 20 gambar Test, menjalankan 4 unit self-test otomatis untuk menjamin rumus IoU, NMS, AP 1-to-1, dan kunci threshold bebas bug, lalu mengekspor seluruh artefak ke `summary.json` dan arsip `.zip`."*
-- **📊 SAMPEL OUTPUT:** `Self-Test Unit & Integritas: SEMUA LULUS` + **`benchmark_stages.png`** (`Selective Search (CPU) = 1.246,2 ms / 79,4%` vs `HOG (GPU) = 225,2 ms / 14,3%` vs `LinearSVC (CPU) = 6,1 ms / 0,4%`; total `1.570,1 ms = 0,64 FPS`) $\rightarrow$ **Baca & Arti:** Hampir **4/5 waktu** habis hanya untuk menjalankan Selective Search di CPU, sedangkan tahap klasifikasi `LinearSVC` cuma sekejap (`6,1 ms`), dan seluruh rumus evaluasi terverifikasi bebas *bug*. **Dampak:** Menunjukkan persis tahap mana yang harus diganti untuk menuju *real-time* (mengganti Selective Search di CPU dengan *Region Proposal Network* atau detektor *one-stage* seperti YOLO/SSD), lalu mengemas seluruh hasil audit ke `.json` & `.zip`.
-- **🛡️ ANTI-SKAKMAT:** *"Sudah pakai GPU GTX 1650 kok tetap `0,64 FPS`?"* $\rightarrow$ GPU mempercepat tahap HOG **`2,7×`** (`606,6 -> 225,2 ms`). Namun sesuai **Hukum Amdahl** (*kecepatan total dibatasi tahap paling lambat*), karena **79,4%** waktu habis di Selective Search CPU (`1.246,2 ms`), percepatan keseluruhan hanya naik **`1,24×`** (`0,51 -> 0,64 FPS`).
+### 12. Pengukuran Kecepatan, Uji Mandiri, dan Ekspor Hasil (`Cell 23–24`)
+- **🎙️ UCAPKAN:** *"Sel terakhir mengukur waktu tiap tahap pada 20 citra Test, menjalankan 4 *unit self-test*, lalu menyimpan semua hasil ke `summary.json` dan file zip."*
+- **🧠 TEORI & KODE:** Fungsi `run_stage_benchmark()` mengukur 5 tahap secara terpisah. GPU dipanaskan dulu (*warmup*), dan `torch.cuda.synchronize()` dipanggil agar waktu dicatat setelah komputasi GPU benar-benar selesai (GPU bekerja asinkron). HOG versi CPU juga diukur pada patch yang sama sebagai pembanding. Fungsi `run_unit_self_tests()` menjalankan 4 uji: (1) `IoU` pada kasus beririsan/terpisah/bersentuhan, (2) NMS menghapus duplikat tetapi mempertahankan `class` berbeda, (3) AP dan pencocokan 1 GT–1 deteksi, (4) `T*` yang dipakai Test sama dengan `T*` dari Validation. Fungsi `shutil.make_archive()` membungkus folder output ke `.zip`.
+- **📊 OUTPUT:** **Baca:** `Self-Test: SEMUA LULUS` • Selective Search 1.246,2 ms (**79,4%**) | crop 34,9 ms | HOG GPU 225,2 ms (14,3%) | SVM 6,1 ms (0,4%) | NMS 57,8 ms | **total 1.570,1 ms = 0,64 FPS** • HOG CPU 606,6 ms (2,7× lebih lambat dari GPU). **Makna:** (1) implementasi metrik terbukti benar, sehingga skor rendah adalah batas metode, bukan kesalahan kode; (2) hampir 4/5 waktu dipakai Selective Search, sedangkan klasifikasi SVM hanya 6 ms. **Dampak:** untuk mencapai *real-time*, tahap yang harus diganti adalah tahap proposal (mis. RPN pada Faster R-CNN) atau seluruh pipeline (YOLO).
+- **🛡️ ANTI-SKAKMAT:** *"Kenapa hanya 20 citra?"* → Sudah cukup stabil untuk rata-rata waktu, karena Selective Search harus dijalankan ulang (±1,25 detik/citra). *"Sudah pakai GPU kok tetap 0,64 FPS?"* → *Amdahl's Law*: percepatan total dibatasi bagian yang tidak dipercepat. HOG memang 2,7× lebih cepat, tetapi 79,4% waktu ada di Selective Search (CPU), sehingga total hanya naik 1,24× (0,51 → 0,64 FPS).
+
+---
+
+## Amunisi Penguji: 10 Pertanyaan *Out-of-the-Box*
+
+| Pertanyaan | Jawaban (1–2 Kalimat) |
+|---|---|
+| **1. Apa beda metode ini dengan R-CNN, Faster R-CNN, dan YOLO?** | Pipeline ini murni klasik: Selective Search + HOG (fitur dirancang manual) + Linear SVM, tanpa `bounding box regression`. **R-CNN** (2014) mengganti HOG dengan fitur CNN dan menambah `bbox regression`; **Faster R-CNN** mengganti Selective Search (79,4% waktu kami) dengan RPN di GPU; **YOLO** menghapus tahap proposal dan memprediksi lokasi + `class` sekaligus dalam satu kali proses. |
+| **2. Bisakah HOG dulu, baru Selective Search?** | Tidak. Selective Search bekerja pada piksel citra utuh untuk mencari lokasi, sedangkan HOG membutuhkan patch yang sudah dipotong dan diseragamkan dari lokasi tersebut. |
+| **3. Kenapa HOG + SVM, bukan Haar Cascade atau SIFT + BoVW?** | Haar Cascade efektif untuk objek berpose seragam (mis. wajah frontal) tetapi rapuh terhadap variasi sudut kendaraan; SIFT + BoVW membuang informasi posisi fitur, sedangkan HOG menyimpan susunan spasial tepi per `cell`. |
+| **4. Kenapa patch 64×64, bukan 128×128 atau 64×128?** | Dalal & Triggs memakai 64×128 khusus `pedestrian` yang tegak; proyek ini memuat 6 `class` dengan proporsi berbeda, sehingga 64×64 dipilih sebagai kompromi. Pada 128×128 fitur menjadi 8.100 angka (4,6×) dan objek kecil semakin buram saat diperbesar. |
+| **5. Kalau SVM diganti kernel RBF (non-linear), apakah mAP melonjak?** | Tidak signifikan, dan pelatihan/inferensi jauh lebih lambat. Hambatan utamanya bukan pada linearitas SVM, melainkan 64,7% objek yang hilang di tahap proposal, hilangnya informasi warna, dan tidak adanya `bounding box regression`. |
+| **6. Tanpa Deep Learning, bagaimana menaikkan mAP?** | (1) Template multi-rasio atau DPM (*Deformable Part Models*) agar `bus`/`pedestrian` tidak terdistorsi; (2) tambah fitur warna (mis. HSV) untuk lampu dan rambu; (3) naikkan `proposal recall` (mode `quality` atau EdgeBoxes); (4) threshold per `class` dan `bounding box regression` linear. |
+| **7. Apakah `inject_gt=True` termasuk *data leakage*?** | Tidak. GT hanya ditambahkan pada Train agar `class` langka memiliki contoh positif utuh; Validation dan Test memakai `inject_gt=False`, murni hasil Selective Search. |
+| **8. Kenapa tidak memakai K-Fold Cross Validation?** | Pemisahan Train/Validation/Test menjaga Test benar-benar terpisah untuk satu kali evaluasi akhir, sekaligus menghindari biaya Selective Search + HOG yang berulang K kali. |
+| **9. mAP hanya 1,5%—apa nilai ilmiahnya?** | Eksperimen ini mengukur secara kuantitatif di tahap mana metode klasik gagal pada citra dashcam padat (64,7% objek hilang di proposal; 79,4% waktu di Selective Search), dan itulah alasan empiris munculnya arsitektur modern seperti Faster R-CNN dan YOLO. |
+| **10. Satu kalimat: apa akar masalah akurasi dan kecepatan?** | **Akurasi** dibatasi oleh `proposal recall` 35,3%, distorsi 64×64 tanpa warna dan tanpa `bounding box regression`, serta tingginya `FP`; **kecepatan** (0,64 FPS) dibatasi oleh Selective Search di CPU yang memakan 79,4% waktu. |
+
+---
+
+## Ringkasan *End-to-End* (30 Detik)
+
+1. **Persiapan data (Bag. 1–5):** cek library dan GPU → bersihkan anotasi (`person` → `pedestrian`, buang ±31% `bounding box` < 16 px karena terlalu kecil untuk HOG) → bagi data tanpa irisan: **350 Train / 80 Validation / 160 Test**.
+2. **Lokasi kandidat (Bag. 6):** Selective Search menggabungkan wilayah piksel yang mirip menjadi **≤650 `region proposal`/citra**. Temuan #1: hanya **35,3%** GT yang tertutup proposal.
+3. **Fitur bentuk (Bag. 7):** tiap proposal → patch 64×64 → gradien → histogram arah 9 bin per `cell` → normalisasi per `block` → **1.764 angka**. GPU 2,7× lebih cepat dengan hasil identik.
+4. **Klasifikasi (Bag. 8):** `LinearSVC` One-vs-Rest 7 `class`; skor = `margin_class − margin_background`. HNM menambah 2.992 `hard negative` → mAP Validation **+23%** (0,0164 → 0,0202).
+5. **Pembersihan (Bag. 9):** Class-wise NMS menghapus duplikat (`IoU ≥ 0,45`); Validation memilih **`T* = +0,701`** (F1 tertinggi), lalu dikunci ke file.
+6. **Hasil (Bag. 10–12):** Test: **macro mAP 0,0150** (weighted 0,0271), **P 5,2% / R 8,1% / F1 6,3%**; terbaik `traffic sign`, terburuk `bus` (486 `FP`). Kecepatan **0,64 FPS**, 79,4% waktu di Selective Search. **4 unit self-test lulus.**
+
+### 3 Kalimat Kesimpulan (Penutup)
+- **Cara kerja:** *Selective Search mengusulkan ≤650 lokasi, HOG mengubah tiap lokasi menjadi 1.764 angka bentuk tepi, Linear SVM (diperkuat Hard Negative Mining) menentukan `class`-nya, lalu Class-wise NMS dan `T* = +0,701` menyaring hasil akhir.*
+- **Kenapa akurasi rendah:** *64,7% objek sudah hilang di tahap proposal, resize 64×64 mengubah proporsi dan menghapus warna tanpa ada `bounding box regression`, dan bobot `balanced` memicu banyak `FP` pada `class` langka.*
+- **Kenapa lambat & arah perbaikan:** *Sesuai Amdahl's Law, 79,4% waktu habis di Selective Search CPU—inilah alasan empiris detektor modern menggantinya dengan RPN (Faster R-CNN) atau pendekatan satu tahap di GPU (YOLO).*
